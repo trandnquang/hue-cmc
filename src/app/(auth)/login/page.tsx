@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { LoginForm } from "@/components/auth/login-form";
 
 export const metadata = {
@@ -8,7 +9,9 @@ export const metadata = {
 export default function LoginPage() {
   return (
     <div className="flex bg-muted/20 items-center justify-center min-h-screen">
-      <LoginForm />
+      <Suspense fallback={<div>Đang tải kết nối chứng thực...</div>}>
+         <LoginForm />
+      </Suspense>
     </div>
   );
 }

@@ -1,5 +1,5 @@
 // This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
+// generated based entirely on 3_DATA_DICTIONARY.md for Phase 1: Database & Entities
 
 generator client {
   provider = "prisma-client-js"
@@ -10,328 +10,163 @@ datasource db {
 }
 
 // ============================================================
-// ENUMS — Ref: 3_DATA_DICTIONARY.md §3
+// ENUMS
 // ============================================================
 
-/// Trạng thái trang phục vật lý (State Machine: §4.3 of 1_BUSINESS_LOGIC.md)
-enum CostumeStatus {
-  SAN_SANG       // Sẵn sàng — có thể cho thuê
-  DANG_CHO_THUE  // Đang cho thuê — đang trong phiếu thuê
-  DANG_GIAT      // Đang giặt
-  DANG_SUA       // Đang sửa chữa
-  HU_HONG        // Hư hỏng — loại khỏi vòng thuê (terminal state)
+enum TrangThaiTrangPhuc {
+  AVAILABLE
+  RENTED
+  IN_INSPECTION
+  WASHING
+  REPAIRING
+  RETIRED
 }
 
-/// Trạng thái phiếu thuê (State Machine: §4.4 of 1_BUSINESS_LOGIC.md)
-enum RentalStatus {
-  DANG_THUE  // Phiếu đang hoạt động
-  DA_TRA_DU  // Khách đã trả đồ và thanh toán
-  QUA_HAN    // Quá giờ hẹn trả, chưa trả đồ
-  HUY_BO     // Phiếu bị hủy (chưa giao đồ)
+enum TrangThaiPhieu {
+  DRAFT
+  DEPOSIT_PENDING
+  ACTIVE
+  SETTLEMENT_PENDING
+  COMPLETED
+  CANCELLED
 }
 
-/// Loại cọc
-enum DepositType {
-  TIEN_MAT      // Tiền mặt
-  CHUYEN_KHOAN  // Chuyển khoản ngân hàng
+enum PhuongThucCoc {
+  VIETQR_DEPOSIT
+  EKYC_TRUST
+  FULL_VALUE_TRANSFER
 }
 
-/// Trạng thái cọc
-enum DepositStatus {
-  CHUA_HOAN_TRA  // Cọc đang được giữ (kỹ thuật số)
-  DA_HOAN_TRA    // Đã hoàn tiền cọc cho khách
-}
-
-/// Trạng thái sửa chữa / bảo trì
-enum MaintenanceStatus {
-  CHUA_XU_LY     // Vừa ghi nhận, chưa sửa
-  DANG_SUA_CHUA  // Đang trong quá trình sửa
-  HOAN_TAT       // Sửa xong, trang phục sẵn sàng
-  KHONG_THE_SUA  // Hư hỏng vĩnh viễn
+enum TrangThaiQuy {
+  HOLDING
+  REFUNDED
+  CAPTURED
 }
 
 // ============================================================
-// MODELS — Ref: 3_DATA_DICTIONARY.md §2
+// MODELS: TỪ ĐIỂN DỮ LIỆU
 // ============================================================
 
-// ---- PHẦN 1: NGƯỜI DÙNG & PHÂN QUYỀN ----
+// Các bảng phụ trợ (để thoả mãn Ràng buộc khóa ngoại không được nêu chi tiết nhưng có đề cập trong FK)
+model DanhMuc {
+  id_danh_muc   Int            @id @default(autoincrement())
+  ten_danh_muc  String         @db.VarChar(150)
+  
+  mau_trang_phucs MauTrangPhuc[]
 
-/// Vai trò người dùng — định nghĩa quyền hạn RBAC
-/// @see 3_DATA_DICTIONARY.md §2.1
-model Role {
-  id          Int      @id @default(autoincrement()) @map("id_vai_tro")
-  name        String   @unique @map("ten_vai_tro") @db.VarChar(50)
-  description String?  @map("mo_ta") @db.VarChar(255)
-  permissions String[] @map("quyen")
-
-  // Relations
-  users User[]
-
-  @@map("roles")
+  @@map("danh_muc")
 }
 
-/// Tài khoản nhân viên / quản lý
-/// @see 3_DATA_DICTIONARY.md §2.2
-model User {
-  id           String   @id @map("id_nguoi_dung")
-  username     String   @unique @map("ten_dang_nhap") @db.VarChar(50)
-  passwordHash String   @map("mat_khau_hash")
-  email        String?  @unique @map("email")
-  roleId       Int      @map("id_vai_tro")
-  isActive     Boolean  @default(true) @map("kich_hoat")
-  createdAt    DateTime @default(now()) @map("thoi_gian_tao")
+model NguoiDung {
+  id_nguoi_dung Int            @id @default(autoincrement())
+  ho_va_ten     String         @db.VarChar(150)
+  
+  phieu_thues   PhieuThue[]
 
-  // Relations
-  role                 Role                @relation(fields: [roleId], references: [id])
-  rentalsCreated       RentalOrder[]       @relation("RentalCreatedBy")
-  rentalsReturned      RentalOrder[]       @relation("RentalReturnedBy")
-  costumeStatusUpdates CostumeUnit[]       @relation("CostumeStatusUpdatedBy")
-  pricingConfigs       PricingConfig[]     @relation("PricingUpdatedBy")
-  depositsReceived     DigitalDeposit[]    @relation("DepositReceivedBy")
-  depositsReturned     DigitalDeposit[]    @relation("DepositReturnedBy")
-  maintenanceReported  MaintenanceLog[]    @relation("MaintenanceReportedBy")
-  maintenanceRepaired  MaintenanceLog[]    @relation("MaintenanceRepairedBy")
-  inventoryUpdates     AccessoryInventory[] @relation("InventoryUpdatedBy")
-
-  @@map("users")
+  @@map("nguoi_dung")
 }
 
-// ---- PHẦN 2: CẤU HÌNH ----
+// ------------------------------------------------------------
+// 2.1. Phân Hệ Quản Lý Kho Và Sản Phẩm
+// ------------------------------------------------------------
 
-/// Cấu hình giá/phí/cọc — Append-only (BR-SYS-01)
-/// Mỗi lần thay đổi tạo bản ghi mới, KHÔNG update bản ghi cũ.
-/// Hệ thống luôn đọc bản ghi mới nhất (ORDER BY updatedAt DESC LIMIT 1).
-/// @see 3_DATA_DICTIONARY.md §2.3
-model PricingConfig {
-  id                   Int      @id @default(autoincrement()) @map("id_cau_hinh")
-  baseRentalPrice      Decimal  @map("gia_thue_co_ban") @db.Decimal(12, 2)
-  lateFeePerDay        Decimal  @map("phi_phat_qua_han_moi_ngay") @db.Decimal(12, 2)
-  maxDamagePercent     Decimal  @map("phi_hu_hong_toi_da_percent") @db.Decimal(5, 2)
-  depositPercent       Decimal  @map("ti_le_de_so_coc_percent") @db.Decimal(5, 2)
-  updatedAt            DateTime @default(now()) @map("thoi_gian_cap_nhat")
-  updatedByUserId      String   @map("id_nguoi_dung_cap_nhat")
+model MauTrangPhuc {
+  id_mau        Int       @id @default(autoincrement())
+  ten_mau       String    @db.VarChar(150)
+  id_danh_muc   Int
+  gia_thue_ngay Decimal   @db.Decimal(12,2)
+  anh_dai_dien  String?   @db.VarChar(255)
 
-  // Relations
-  updatedBy User @relation("PricingUpdatedBy", fields: [updatedByUserId], references: [id])
+  danh_muc      DanhMuc   @relation(fields: [id_danh_muc], references: [id_danh_muc])
+  trang_phucs   TrangPhuc[]
 
-  @@map("pricing_configs")
+  @@map("mau_trang_phuc")
 }
 
-// ---- PHẦN 3: SẢN PHẨM ----
+model TrangPhuc {
+  unique_id           String              @id @db.VarChar(50)
+  id_mau              Int
+  kich_co             String?             @db.VarChar(10)
+  trang_thai_hien_tai TrangThaiTrangPhuc  @default(AVAILABLE)
+  hinh_anh_hien_trang String?             @db.VarChar(255)
 
-/// Loại trang phục (Nhật Bình, Áo Tấc, Áo Dài Ngũ thân...)
-/// @see 3_DATA_DICTIONARY.md §2.4
-model CostumeCategory {
-  id   Int    @id @default(autoincrement()) @map("id_loai_trang_phuc")
-  name String @unique @map("ten_loai") @db.VarChar(100)
+  mau_trang_phuc      MauTrangPhuc        @relation(fields: [id_mau], references: [id_mau])
+  chi_tiet_phieu_thues ChiTietPhieuThue[]
 
-  // Relations
-  designs CostumeDesign[]
-
-  @@map("costume_categories")
+  @@map("trang_phuc")
 }
 
-/// Mẫu thiết kế trang phục — nhóm các đơn vị vật lý cùng thiết kế
-/// @see 3_DATA_DICTIONARY.md §2.5
-model CostumeDesign {
-  id              Int     @id @default(autoincrement()) @map("id_mau_trang_phuc")
-  categoryId      Int     @map("id_loai_trang_phuc")
-  name            String  @map("ten_mau") @db.VarChar(100)
-  imageUrl        String? @map("duong_dan_hinh_anh_mau")
-  baseRentalPrice Decimal @map("gia_thue_co_ban_default") @db.Decimal(12, 2)
-  lateFeePerDay   Decimal @map("phi_phat_qua_han_default") @db.Decimal(12, 2)
+model TonKhoPhucKien {
+  id_phuc_kien        Int     @id @default(autoincrement())
+  ten_phuc_kien       String  @db.VarChar(150)
+  so_luong_kha_dung   Int     @default(0)
+  so_luong_that_thoat Int     @default(0)
+  don_gia_boi_thuong  Decimal @db.Decimal(12,2)
 
-  // Relations
-  category CostumeCategory @relation(fields: [categoryId], references: [id])
-  units    CostumeUnit[]
-
-  // Composite unique: tên mẫu duy nhất trong cùng loại
-  @@unique([categoryId, name])
-  @@map("costume_designs")
+  @@map("ton_kho_phuc_kien")
 }
 
-/// Đơn vị trang phục VẬT LÝ duy nhất — mã Unique ID, encode vào QR Code
-/// @see 3_DATA_DICTIONARY.md §2.6
-model CostumeUnit {
-  id                  String        @id @map("id_trang_phuc") // Format: TP-XXXX
-  designId            Int           @map("id_mau_trang_phuc")
-  color               String?       @map("mau_sac") @db.VarChar(50)
-  size                String?       @map("kich_co") @db.VarChar(10)
-  status              CostumeStatus @default(SAN_SANG) @map("trang_thai_hien_tai")
-  imageUrl            String?       @map("duong_dan_hinh_anh_trang_phuc")
-  statusUpdatedByUserId String?     @map("id_nguoi_dung_cap_nhat_trang_thai")
+// ------------------------------------------------------------
+// 2.2. Phân Hệ Quản Lý Khách Hàng Và Giao Dịch
+// ------------------------------------------------------------
 
-  // Relations
-  design             CostumeDesign    @relation(fields: [designId], references: [id])
-  statusUpdatedBy    User?            @relation("CostumeStatusUpdatedBy", fields: [statusUpdatedByUserId], references: [id])
-  rentalItems        RentalOrderItem[]
-  maintenanceLogs    MaintenanceLog[]
+model KhachHang {
+  id_khach      Int         @id @default(autoincrement())
+  so_dien_thoai String      @unique @db.VarChar(20)
+  ho_va_ten     String      @db.VarChar(150)
+  ma_cccd_hash  String?     @db.VarChar(255)
+  diem_uy_tin   Int         @default(100)
 
-  @@map("costume_units")
+  phieu_thues   PhieuThue[]
+
+  @@map("khach_hang")
 }
 
-/// Phụ kiện (Mấn, Quạt, Kiềng cổ, Ngọc bội, Guốc mộc...)
-/// @see 3_DATA_DICTIONARY.md §2.7
-model Accessory {
-  id        Int     @id @default(autoincrement()) @map("id_phuc_kien")
-  name      String  @unique @map("ten_phuc_kien") @db.VarChar(100)
-  baseValue Decimal @map("tri_gia_co_ban") @db.Decimal(12, 2)
-  isActive  Boolean @default(true) @map("kich_hoat")
+model PhieuThue {
+  ma_phieu           String           @id @db.VarChar(50)
+  id_khach           Int
+  id_le_tan          Int
+  thoi_gian_tao      DateTime         @default(now())
+  hen_tra_du_kien    DateTime
+  thoi_gian_tra_thuc DateTime?
+  trang_thai_phieu   TrangThaiPhieu   @default(DRAFT)
+  tong_phi_dich_vu   Decimal          @default(0) @db.Decimal(12,2)
 
-  // Relations
-  inventory    AccessoryInventory?
-  rentalItems  RentalAccessoryItem[]
+  khach_hang         KhachHang        @relation(fields: [id_khach], references: [id_khach])
+  nguoi_dung         NguoiDung        @relation(fields: [id_le_tan], references: [id_nguoi_dung])
+  chi_tiet_phieu_thues ChiTietPhieuThue[]
+  giao_dich_cocs     GiaoDichCoc[]
 
-  @@map("accessories")
+  @@map("phieu_thue")
 }
 
-/// Tồn kho phụ kiện — theo dõi số lượng sẵn sàng, hỏng, mất
-/// @see 3_DATA_DICTIONARY.md §2.8
-model AccessoryInventory {
-  id             Int    @id @default(autoincrement()) @map("id_ton_kho")
-  accessoryId    Int    @unique @map("id_phuc_kien")
-  quantityOnHand Int    @default(0) @map("so_luong_hien_co")
-  quantityDamaged Int   @default(0) @map("so_luong_hong")
-  quantityLost   Int    @default(0) @map("so_luong_mat")
-  updatedByUserId String @map("id_nguoi_dung_cap_nhat")
+model ChiTietPhieuThue {
+  ma_phieu          String    @db.VarChar(50)
+  unique_id         String    @db.VarChar(50)
+  gia_thue_chot     Decimal   @db.Decimal(12,2)
+  hinh_anh_luc_giao String?   @db.VarChar(255)
+  phi_phat_hu_hong  Decimal   @default(0) @db.Decimal(12,2)
 
-  // Relations
-  accessory   Accessory @relation(fields: [accessoryId], references: [id])
-  updatedBy   User      @relation("InventoryUpdatedBy", fields: [updatedByUserId], references: [id])
+  phieu_thue        PhieuThue @relation(fields: [ma_phieu], references: [ma_phieu], onDelete: Cascade)
+  trang_phuc        TrangPhuc @relation(fields: [unique_id], references: [unique_id])
 
-  @@map("accessory_inventories")
+  @@id([ma_phieu, unique_id])
+  @@map("chi_tiet_phieu_thue")
 }
 
-// ---- PHẦN 4: KHÁCH HÀNG ----
+// ------------------------------------------------------------
+// 2.3. Phân Hệ Quản Lý Ký Quỹ & Thanh Toán Kỹ Thuật Số
+// ------------------------------------------------------------
 
-/// Khách hàng — SĐT là khóa tra cứu tự nhiên
-/// @see 3_DATA_DICTIONARY.md §2.9
-model Customer {
-  id    Int     @id @default(autoincrement()) @map("id_khach_hang")
-  name  String  @map("ho_ten") @db.VarChar(100)
-  phone String  @unique @map("so_dien_thoai") @db.VarChar(10)
-  address String? @map("dia_chi") @db.VarChar(255)
+model GiaoDichCoc {
+  id_giao_dich    Int           @id @default(autoincrement())
+  ma_phieu        String        @db.VarChar(50)
+  phuong_thuc_coc PhuongThucCoc
+  so_tien_da_giu  Decimal       @default(0) @db.Decimal(12,2)
+  ma_chuan_chi    String?       @db.VarChar(100)
+  trang_thai_quy  TrangThaiQuy
 
-  // Relations
-  rentals RentalOrder[]
+  phieu_thue      PhieuThue     @relation(fields: [ma_phieu], references: [ma_phieu], onDelete: Cascade)
 
-  @@map("customers")
-}
-
-// ---- PHẦN 5: GIAO DỊCH CHO THUÊ ----
-
-/// Phiếu thuê — AGGREGATE ROOT liên kết Khách, NV, Trang phục, Phụ kiện, Tài chính
-/// @see 3_DATA_DICTIONARY.md §2.10
-model RentalOrder {
-  id              String       @id @map("id_phieu_thue") // Format: PT-XXXX
-  customerId      Int          @map("id_khach_hang")
-  createdByUserId String       @map("id_nguoi_dung_cho_thue")
-  rentalTime      DateTime     @default(now()) @map("thoi_gian_cho_thue")
-  expectedReturn  DateTime     @map("gio_hen_tra_du_kien")
-  actualReturn    DateTime?    @map("thoi_gian_tra_thuc_te")
-  depositAmount   Decimal      @default(0) @map("so_tien_coc") @db.Decimal(12, 2)
-  returnedByUserId String?     @map("id_nguoi_dung_nhan_lai")
-  lateFee         Decimal      @default(0) @map("phi_phat_qua_han") @db.Decimal(12, 2)
-  damageFee       Decimal      @default(0) @map("phi_hu_hong_trang_phuc") @db.Decimal(12, 2)
-  totalRentalFee  Decimal      @default(0) @map("tong_tien_thue") @db.Decimal(12, 2)
-  refundAmount    Decimal?     @map("tien_tra_lai") @db.Decimal(12, 2)
-  status          RentalStatus @default(DANG_THUE) @map("trang_thai_phieu")
-  notes           String?      @map("ghi_chu")
-
-  // Relations
-  customer       Customer              @relation(fields: [customerId], references: [id])
-  createdBy      User                  @relation("RentalCreatedBy", fields: [createdByUserId], references: [id])
-  returnedBy     User?                 @relation("RentalReturnedBy", fields: [returnedByUserId], references: [id])
-  costumeItems   RentalOrderItem[]
-  accessoryItems RentalAccessoryItem[]
-  deposit        DigitalDeposit?
-
-  @@map("rental_orders")
-}
-
-/// Chi tiết trang phục trong phiếu thuê — lưu giá snapshot
-/// @see 3_DATA_DICTIONARY.md §2.11
-model RentalOrderItem {
-  id                Int     @id @default(autoincrement()) @map("id_chi_tiet")
-  rentalOrderId     String  @map("id_phieu_thue")
-  costumeUnitId     String  @map("id_trang_phuc")
-  conditionBefore   String? @map("trang_thai_truoc_cho_thue") @db.VarChar(50)
-  conditionAfter    String? @map("trang_thai_sau_khach_tra") @db.VarChar(50)
-  rentalPriceSnapshot Decimal @map("gia_thue_check_out") @db.Decimal(12, 2)
-  damageFee         Decimal @default(0) @map("phi_den_bu_hu_hong") @db.Decimal(12, 2)
-  notes             String? @map("ghi_chu_chi_tiet")
-
-  // Relations
-  rentalOrder  RentalOrder @relation(fields: [rentalOrderId], references: [id])
-  costumeUnit  CostumeUnit @relation(fields: [costumeUnitId], references: [id])
-
-  @@map("rental_order_items")
-}
-
-/// Chi tiết phụ kiện trong phiếu thuê
-/// @see 3_DATA_DICTIONARY.md §2.12
-model RentalAccessoryItem {
-  id              Int     @id @default(autoincrement()) @map("id_chi_tiet_pk")
-  rentalOrderId   String  @map("id_phieu_thue")
-  accessoryId     Int     @map("id_phuc_kien")
-  quantityIssued  Int     @map("so_luong_yeu_cau")
-  quantityReturned Int    @default(0) @map("so_luong_tra_ve")
-  unitValueSnapshot Decimal @map("tri_gia_moi_cai") @db.Decimal(12, 2)
-  conditionOnReturn String? @map("trang_thai_phuc_kien") @db.VarChar(50)
-
-  // Relations
-  rentalOrder RentalOrder @relation(fields: [rentalOrderId], references: [id])
-  accessory   Accessory   @relation(fields: [accessoryId], references: [id])
-
-  @@map("rental_accessory_items")
-}
-
-/// Thông tin cọc KỸ THUẬT SỐ — KHÔNG giữ thẻ CCCD vật lý, KHÔNG lưu ảnh CCCD
-/// @see 3_DATA_DICTIONARY.md §2.13
-/// @important BR-LEGAL-01: Chỉ lưu Số CCCD (text) + Họ tên. Tuyệt đối không giữ thẻ vật lý.
-model DigitalDeposit {
-  id               Int           @id @default(autoincrement()) @map("id_thong_tin_coc")
-  rentalOrderId    String        @unique @map("id_phieu_thue")
-  depositType      DepositType   @map("loai_coc")
-  cccdNumber       String        @map("so_cccd") @db.VarChar(12)
-  cccdName         String        @map("ho_ten_tren_cccd") @db.VarChar(100)
-  depositAmount    Decimal       @map("so_tien_coc") @db.Decimal(12, 2)
-  receivedAt       DateTime      @default(now()) @map("ngay_nhan_coc")
-  returnedAt       DateTime?     @map("ngay_hoan_tra")
-  status           DepositStatus @default(CHUA_HOAN_TRA) @map("trang_thai_coc")
-  receivedByUserId String        @map("id_nguoi_dung_nhan_coc")
-  returnedByUserId String?       @map("id_nguoi_dung_hoan_tra")
-  notes            String?       @map("ghi_chu")
-
-  // Relations
-  rentalOrder RentalOrder @relation(fields: [rentalOrderId], references: [id])
-  receivedBy  User        @relation("DepositReceivedBy", fields: [receivedByUserId], references: [id])
-  returnedBy  User?       @relation("DepositReturnedBy", fields: [returnedByUserId], references: [id])
-
-  @@map("digital_deposits")
-}
-
-// ---- PHẦN 6: BẢO TRÌ ----
-
-/// Lịch sử bảo trì / sửa chữa trang phục
-/// @see 3_DATA_DICTIONARY.md §2.14
-model MaintenanceLog {
-  id                Int               @id @default(autoincrement()) @map("id_lich_su_bao_tri")
-  costumeUnitId     String            @map("id_trang_phuc")
-  reportedAt        DateTime          @default(now()) @map("ngay_bao_tri")
-  issueType         String            @map("loai_loi") @db.VarChar(100)
-  repairCost        Decimal?          @map("chi_phi_bao_tri") @db.Decimal(12, 2)
-  status            MaintenanceStatus @default(CHUA_XU_LY) @map("trang_thai_sua_chua")
-  reportedByUserId  String            @map("id_nguoi_dung_ghi_nhan")
-  repairedByUserId  String?           @map("id_nguoi_dung_sua_chua")
-  description       String?           @map("mo_ta_chi_tiet")
-  estimatedCompletion DateTime?       @map("du_kien_hoan_tat")
-  actualCompletion  DateTime?         @map("ngay_hoan_tat_thuc_te")
-
-  // Relations
-  costumeUnit CostumeUnit @relation(fields: [costumeUnitId], references: [id])
-  reportedBy  User        @relation("MaintenanceReportedBy", fields: [reportedByUserId], references: [id])
-  repairedBy  User?       @relation("MaintenanceRepairedBy", fields: [repairedByUserId], references: [id])
-
-  @@map("maintenance_logs")
+  @@map("giao_dich_coc")
 }

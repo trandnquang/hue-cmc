@@ -24,6 +24,7 @@ export function RevenueChart({ data }: RevenueChartProps) {
           axisLine={false}
           tickFormatter={(value) => `${value / 1000}k`}
         />
+        {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
         <Tooltip formatter={(value: any) => [`${new Intl.NumberFormat("vi-VN").format(Number(value))} VNĐ`, "Doanh thu"]} />
         <Bar dataKey="total" fill="currentColor" radius={[4, 4, 0, 0]} className="fill-primary" />
       </BarChart>

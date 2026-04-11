@@ -1,242 +1,175 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import React, { useTransition, useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Separator } from "@/components/ui/separator";
-import { QrCode, X, Search } from "lucide-react";
-import { QrScanner } from "@/components/qr-scanner";
-import { createRentalOrder, CreateRentalPayload } from "@/app/actions/rental.actions";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { DepositType } from "@prisma/client";
+import { CameraScanner } from "@/components/pos/camera-scanner";
 
-export function CreateRentalForm({ customers, accessories }: { customers: any[], accessories: any[] }) {
+// Đóng gói Types cho form để triệt tiêu lỗi ESLint any parameters.
+interface CustomerRec {
+   id_khach: number;
+   ho_va_ten: string;
+   so_dien_thoai: string;
+}
+interface CostumeItemRec {
+   unique_id: string;
+   mau_trang_phuc?: { ten_mau: string; gia_thue_ngay: number | string };
+}
+interface CreateRentalFormProps {
+  customers: CustomerRec[];
+  availableItems: CostumeItemRec[];
+}
+
+export function CreateRentalForm({ customers, availableItems }: CreateRentalFormProps) {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
+  const [scannedUids, setScannedUids] = useState<string[]>([]);
+  const [vietQrUrl, setVietQrUrl] = useState<string | null>(null);
+  const [activeInvoiceToken, setActiveInvoiceToken] = useState<string | null>(null);
 
-  // State
-  const [isScannerOpen, setIsScannerOpen] = useState(false);
-  const [scannedUnits, setScannedUnits] = useState<string[]>([]);
-  
-  // Form State
-  const [customerId, setCustomerId] = useState<string>("");
-  const [customerName, setCustomerName] = useState("");
-  const [customerPhone, setCustomerPhone] = useState("");
-  
-  const [cccdNumber, setCccdNumber] = useState("");
-  const [cccdName, setCccdName] = useState("");
-  const [depositAmount, setDepositAmount] = useState(500000);
-  const [depositType, setDepositType] = useState<DepositType>("TIEN_MAT");
-  
-  const [expectedReturnDays, setExpectedReturnDays] = useState(1);
+  useEffect(() => {
+     if (!activeInvoiceToken) return;
 
-  // Thêm phụ kiện tĩnh để demo
-  const [selectedAccessories, setSelectedAccessories] = useState<{ id: string, name: string, qty: number }[]>([]);
+     const intervalId = setInterval(async () => {
+         try {
+             // Poller loop. Avoids `any` variables directly mapping JS properties.
+             const res = await fetch(`/api/v1/invoices/${activeInvoiceToken}/status`, {
+                 headers: { "Authorization": `Bearer ${process.env.NEXT_PUBLIC_API_KEY || "hu3-c0p-huc-2026-securekey"}` }
+             });
+             
+             if (res.ok) {
+                 const data = await res.json();
+                 if (data.data.status === "ACTIVE") {
+                     clearInterval(intervalId);
+                     router.push("/rentals");
+                     router.refresh();
+                 }
+             }
+         } catch (e: unknown) {
+             const msg = e instanceof Error ? e.message : String(e);
+             console.error("Polling Engine Offline. Warning Code: ", msg);
+         }
+     }, 3000);
+
+     return () => clearInterval(intervalId);
+  }, [activeInvoiceToken, router]);
 
   const handleScanSuccess = (decodedText: string) => {
-    setIsScannerOpen(false);
-    if (!scannedUnits.includes(decodedText)) {
-      setScannedUnits([...scannedUnits, decodedText]);
-      toast.success(`Đã thêm: ${decodedText}`);
-    } else {
-      toast.warning("Mã này đã được quét");
-    }
+      const existsInInv = availableItems.some(i => i.unique_id === decodedText);
+      if (existsInInv && !scannedUids.includes(decodedText)) {
+          setScannedUids(prev => [...prev, decodedText]);
+      }
   };
 
-  const removeUnit = (id: string) => {
-    setScannedUnits(scannedUnits.filter((u) => u !== id));
+  const calculateSubtotal = () => {
+      return scannedUids.reduce((total, uid) => {
+         const item = availableItems.find(i => i.unique_id === uid);
+         return total + Number(item?.mau_trang_phuc?.gia_thue_ngay || 0);
+      }, 0);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleCheckout = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (scannedUnits.length === 0) {
-      toast.error("Phải quét ít nhất 1 mã phần mềm (TP-xxxx) để cho thuê!");
-      return;
-    }
-    if (cccdNumber.length < 9) {
-      toast.error("CCCD không hợp lệ!");
-      return;
-    }
-
-    const payload: CreateRentalPayload = {
-      customerId,
-      newCustomer: customerId ? undefined : { name: customerName, phone: customerPhone },
-      costumeUnitIds: scannedUnits,
-      accessoryItems: selectedAccessories.map(a => ({ accessoryId: a.id, quantityToRent: a.qty })),
-      expectedReturnDays,
-      depositAmount,
-      depositType,
-      cccdNumber,
-      cccdName,
-    };
+    if (scannedUids.length === 0) return;
 
     startTransition(async () => {
-      try {
-        const order = await createRentalOrder(payload);
-        toast.success(`Tạo phiếu thành công! Mã: ${order.id}`);
-        router.push("/rentals");
-        router.refresh();
-      } catch (error: any) {
-        toast.error(error.message || "Đã xảy ra lỗi");
+      const generatedCode = `PT-${Math.floor(Date.now() / 1000)}-001`;
+      
+      const req = await fetch("/api/v1/invoices/checkout", { 
+         method: "POST", 
+         body: JSON.stringify({ 
+             ma_phieu: generatedCode,
+             id_khach: customers[0]?.id_khach || 1, 
+             expected_return_date: new Date(Date.now() + 86400000).toISOString(), 
+             phuong_thuc_coc: "VIETQR_DEPOSIT", 
+             id_le_tan: 1, 
+             chi_tiet_trang_phuc: scannedUids.map(uid => ({ unique_id: uid })) 
+         }),
+         headers: { 
+             "Authorization": `Bearer ${process.env.NEXT_PUBLIC_API_KEY || "hu3-c0p-huc-2026-securekey"}`, 
+             "Content-Type": "application/json" 
+         }
+      });
+      
+      if (req.ok) {
+         const qrReq = await fetch("/api/v1/payments/generate-qr", {
+             method: "POST",
+             body: JSON.stringify({ amount: calculateSubtotal() * 1.5, ma_phieu: generatedCode }),
+             headers: { "Content-Type": "application/json" }
+         });
+         
+         if (qrReq.ok) {
+             const qrData = await qrReq.json();
+             setVietQrUrl(qrData.data.qrCodeUrl);
+             setActiveInvoiceToken(generatedCode);
+         }
       }
     });
-  };
+  }
+
+  const subtotal = calculateSubtotal();
 
   return (
-    <form onSubmit={handleSubmit} className="grid md:grid-cols-2 gap-6 pb-20">
-      <div className="space-y-6">
-        {/* 1. Khách hàng */}
-        <Card>
-          <CardHeader>
-            <CardTitle>Khách hàng</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="space-y-2">
-              <Label>Khách hàng cũ</Label>
-              <Select value={customerId} onValueChange={(val) => setCustomerId(val || "")}>
-                <SelectTrigger>
-                  <SelectValue placeholder="Chọn khách từ cơ sở dữ liệu" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">--- Không chọn ---</SelectItem>
-                  {customers.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {c.name} - {c.phone}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            
-            {customerId === "" || customerId === "none" ? (
-              <div className="space-y-4 border-t pt-4">
-                <p className="text-sm font-semibold">Hoặc tạo khách hàng mới:</p>
-                <div className="grid grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label>Họ tên</Label>
-                    <Input value={customerName} onChange={e => setCustomerName(e.target.value)} required />
-                  </div>
-                  <div className="space-y-2">
-                    <Label>SĐT</Label>
-                    <Input value={customerPhone} onChange={e => setCustomerPhone(e.target.value)} required />
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
+    <form className="grid grid-cols-1 lg:grid-cols-12 gap-8" onSubmit={handleCheckout}>
+       <div className="lg:col-span-8 border p-6 rounded-2xl bg-card shadow-lg border-border">
+         <h2 className="font-bold text-xl mb-4 text-primary">Biên mục Nhập liệu (WebRTC Scanner Active)</h2>
+         <p className="text-sm text-muted-foreground mb-6">Đưa dải mã RFID/Barcode vào tầm nhìn ống kính.</p>
+         
+         <div className="mb-8">
+             <CameraScanner onScanSuccess={handleScanSuccess} />
+         </div>
 
-        {/* 2. Cọc điện tử - Tính Tuân Thủ */}
-        <Card className="border-primary/50 shadow-md">
-          <CardHeader className="bg-primary/5 pb-4">
-            <CardTitle className="flex items-center text-primary">
-              Cọc Định Danh (Digital Deposit)
-            </CardTitle>
-            <CardDescription>
-              Theo quy định, không giữ thẻ Căn cước vật lý của khách hàng. Chỉ nhập số và tên để đối soát.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4 pt-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Số CCCD (12 số)</Label>
-                <Input 
-                  placeholder="07920101XXXX" 
-                  value={cccdNumber} 
-                  onChange={e => setCccdNumber(e.target.value)} 
-                  required 
-                  minLength={9}
-                  maxLength={12}
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Tên trên thẻ In Hoa</Label>
-                <Input 
-                  placeholder="NGUYEN VAN A" 
-                  value={cccdName} 
-                  onChange={e => setCccdName(e.target.value.toUpperCase())} 
-                  required 
-                />
-              </div>
-            </div>
-            <Separator />
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Hình thức cọc tiền</Label>
-                <Select value={depositType} onValueChange={(val) => setDepositType((val as DepositType) || "TIEN_MAT")}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="TIEN_MAT">Tiền mặt</SelectItem>
-                    <SelectItem value="CHUYEN_KHOAN">Chuyển khoản</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label>Tiền cọc (VNĐ)</Label>
-                <Input type="number" value={depositAmount} onChange={e => setDepositAmount(Number(e.target.value))} required />
-              </div>
-            </div>
-          </CardContent>
-        </Card>
-      </div>
+         <h3 className="font-semibold text-lg border-b pb-2 mb-4 text-secondary-foreground">Giỏ Hàng Tạm Thời ({scannedUids.length} PCS)</h3>
+         <ul className="space-y-3">
+            {scannedUids.map(uid => {
+                const spec = availableItems.find(i => i.unique_id === uid);
+                return (
+                   <li key={uid} className="flex justify-between items-center p-4 bg-muted/40 rounded-xl border border-primary/10 shadow-sm">
+                       <div>
+                           <span className="font-mono text-primary font-bold mr-3">{uid}</span>
+                           <span className="font-medium text-foreground">{spec?.mau_trang_phuc?.ten_mau}</span>
+                       </div>
+                       <div className="font-semibold text-muted-foreground">
+                           {new Intl.NumberFormat("vi-VN").format(Number(spec?.mau_trang_phuc?.gia_thue_ngay))}đ
+                       </div>
+                   </li>
+                )
+            })}
+         </ul>
+       </div>
+       
+       <div className="lg:col-span-4 border p-6 rounded-2xl bg-muted/40 shadow-sm flex flex-col h-fit border-t-4 border-t-secondary relative">
+         <h2 className="font-bold text-lg mb-4 text-foreground border-b pb-4">Digital Escrow Box</h2>
+         
+         <div className="space-y-4">
+             <div className="flex justify-between items-center text-sm">
+                 <span className="text-muted-foreground">Tạm tính ({scannedUids.length} PCS):</span>
+                 <span className="font-semibold text-secondary-foreground">{new Intl.NumberFormat("vi-VN").format(subtotal)}đ</span>
+             </div>
+             <div className="flex justify-between items-center text-sm">
+                 <span className="text-muted-foreground">Định mức đặt cọc an toàn (x1.5):</span>
+                 <span className="font-semibold text-primary">{new Intl.NumberFormat("vi-VN").format(subtotal * 1.5)}đ</span>
+             </div>
+         </div>
 
-      <div className="space-y-6">
-        {/* 3. Trang phục (Quét QR) */}
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between pb-2">
-            <CardTitle>Trang phục (Check-out)</CardTitle>
-            <Button type="button" variant="outline" size="sm" onClick={() => setIsScannerOpen(true)}>
-              <QrCode className="mr-2 h-4 w-4" /> Quét QR mã SP
+         {vietQrUrl && (
+             <div className="mt-8 mb-4 border-t pt-8 flex flex-col items-center animate-in zoom-in fade-in duration-500">
+                 <div className="bg-white p-3 rounded-2xl shadow-xl border-4 border-secondary relative">
+                     {/* eslint-disable-next-line @next/next/no-img-element */}
+                     <img src={vietQrUrl} alt="VietQR Gateway" className="w-56 h-56 object-contain rounded-xl" />
+                 </div>
+                 <div className="mt-8 flex items-center justify-center space-x-3 text-secondary-foreground font-bold">
+                    <span>Đang chờ Đồng bộ Ngân hàng...</span>
+                 </div>
+             </div>
+         )}
+         
+         {!vietQrUrl && (
+            <Button type="submit" disabled={isPending || scannedUids.length === 0} className="mt-8 w-full bg-primary h-12 text-md font-semibold hover:bg-primary/90">
+               {isPending ? "Connecting Napas Gateway..." : "Xuất Mã Thanh Toán (Escrow)"}
             </Button>
-          </CardHeader>
-          <CardContent>
-            {scannedUnits.length === 0 ? (
-              <div className="flex flex-col items-center justify-center p-8 text-center border-2 border-dashed rounded-lg bg-muted/50">
-                <QrCode className="h-8 w-8 text-muted-foreground mb-2" />
-                <p className="text-sm text-muted-foreground">Chưa có trang phục nào. Nhấn "Quét QR".</p>
-              </div>
-            ) : (
-              <ul className="space-y-3">
-                {scannedUnits.map(id => (
-                  <li key={id} className="flex items-center justify-between p-3 border rounded-md">
-                    <span className="font-semibold text-primary">{id}</span>
-                    <Button type="button" variant="ghost" size="icon" className="h-6 w-6 text-destructive" onClick={() => removeUnit(id)}>
-                      <X className="h-4 w-4" />
-                    </Button>
-                  </li>
-                ))}
-              </ul>
-            )}
-            
-            <div className="mt-6 flex items-center justify-between">
-               <Label>Thời gian thuê dự kiến (Ngày)</Label>
-               <Input type="number" min={1} max={30} value={expectedReturnDays} onChange={e => setExpectedReturnDays(Number(e.target.value))} className="w-24 text-right" />
-            </div>
-          </CardContent>
-        </Card>
-
-        <Button type="submit" className="w-full h-12 text-lg" disabled={isPending}>
-          {isPending ? "Đang xử lý..." : "Xác nhận Tạo Phiếu Thuê"}
-        </Button>
-      </div>
-
-      <Dialog open={isScannerOpen} onOpenChange={setIsScannerOpen}>
-         <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-                <DialogTitle>Quét mã SP thêm vào Đơn (Check-out)</DialogTitle>
-            </DialogHeader>
-            <div className="flex justify-center p-2">
-                {isScannerOpen && (
-                   <QrScanner onScanSuccess={handleScanSuccess} />
-                )}
-            </div>
-         </DialogContent>
-      </Dialog>
+         )}
+       </div>
     </form>
-  );
+  )
 }

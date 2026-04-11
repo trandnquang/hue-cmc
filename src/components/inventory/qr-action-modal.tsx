@@ -2,7 +2,6 @@
 
 import { useState } from "react";
 import { QrCode } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -11,13 +10,11 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { QrScanner } from "@/components/qr-scanner";
-import { useRouter } from "next/navigation";
+import { CameraScanner } from "@/components/pos/camera-scanner";
 import { toast } from "sonner"; // Sonner for Toast Notification
 
 export function QrActionModal() {
   const [open, setOpen] = useState(false);
-  const router = useRouter();
 
   const handleScanSuccess = (decodedText: string) => {
     // Expected format: "TP-0001"
@@ -44,9 +41,8 @@ export function QrActionModal() {
         </DialogHeader>
         <div className="flex justify-center p-2">
           {open && (
-            <QrScanner
+            <CameraScanner
               onScanSuccess={handleScanSuccess}
-              onScanFailure={() => {}}
             />
           )}
         </div>

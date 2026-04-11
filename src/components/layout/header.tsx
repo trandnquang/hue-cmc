@@ -2,7 +2,6 @@
 
 import { signOut } from "next-auth/react";
 import { Menu } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,

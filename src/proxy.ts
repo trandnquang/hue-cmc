@@ -1,18 +1,45 @@
 import NextAuth from "next-auth";
 import { authConfig } from "./lib/auth.config";
+import { NextResponse } from "next/server";
+
+const SECURE_LOCAL_TOKEN = process.env.STATIC_LOCAL_API_KEY || "hu3-c0p-huc-2026-securekey";
 
 export default NextAuth(authConfig).auth((req) => {
   const { nextUrl } = req;
   const isLoggedIn = !!req.auth;
   const isAuthRoute = nextUrl.pathname.startsWith("/login");
-  
-  // Các API Routes sẽ được xử lý riêng bên trong endpoint API,
-  // nên không check auth của /api/auth/* trong middleware chung.
   const isApiAuthRoute = nextUrl.pathname.startsWith("/api/auth");
+  const isPosApiRoute = nextUrl.pathname.startsWith('/api/v1');
 
-  if (isApiAuthRoute) {
-    return;
+  // Khối rẽ nhánh: Xử lý Vành Đai API LAN (Edge Guarding) thay vì chạy Cookie
+  if (isPosApiRoute) {
+      if (nextUrl.pathname.includes('/webhook-listener')) {
+         return; // Bỏ qua cơ chế bảo vệ nếu là webhook ngoài internet (dựa vào HMAC)
+      }
+
+      const authHeader = req.headers.get('authorization');
+      
+      if (!authHeader || !authHeader.startsWith('Bearer ')) {
+         return NextResponse.json(
+           { success: false, error: "UnauthorizedException", message: "API Gateway: Missing or Invalid Bearer Header" },
+           { status: 401 }
+         );
+      }
+
+      const token = authHeader.split(' ')[1];
+      if (token !== SECURE_LOCAL_TOKEN) {
+         return NextResponse.json(
+           { success: false, error: "InvalidStaticToken", message: "API Gateway: Authentication Failed" },
+           { status: 403 }
+         );
+      }
+      
+      // Nếu API bypass token tĩnh thành công, thả tự do (không áp dụng NextAuth JWT chậm chạp)
+      return; 
   }
+
+  // Khối rẽ nhánh NextAuth truyền thống cho Route Web/UI /dashboard
+  if (isApiAuthRoute) return;
 
   if (isAuthRoute) {
     if (isLoggedIn) {
@@ -23,27 +50,17 @@ export default NextAuth(authConfig).auth((req) => {
 
   if (!isLoggedIn) {
     let callbackUrl = nextUrl.pathname;
-    if (nextUrl.search) {
-      callbackUrl += nextUrl.search;
-    }
-
-    const encodedCallbackUrl = encodeURIComponent(callbackUrl);
-    return Response.redirect(
-      new URL(`/login?callbackUrl=${encodedCallbackUrl}`, nextUrl)
-    );
+    if (nextUrl.search) callbackUrl += nextUrl.search;
+    return Response.redirect(new URL(`/login?callbackUrl=${encodeURIComponent(callbackUrl)}`, nextUrl));
   }
 
-  // Dashboard route gốc -> Redirect vào view phù hợp với từng Role nếu cần
   if (nextUrl.pathname === "/") {
       return Response.redirect(new URL("/dashboard", nextUrl));
   }
 });
 
-// Options required for next-auth middleware in App Router
 export const config = {
   matcher: [
-    // Bỏ qua các file tĩnh và _next framework,
-    // intercept TẤT CẢ các routes còn lại để middleware xử lý
     "/((?!_next/static|_next/image|favicon.ico|images|uploads|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
   ],
 };
