@@ -1,0 +1,25 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /api/v1
+
+spring:
+  application:
+    name: hue-heritage
+  datasource:
+    url: jdbc:postgresql://localhost:5432/hue_heritage
+    username: root
+    password: rootpassword
+    driver-class-name: org.postgresql.Driver
+  jpa:
+    hibernate:
+      ddl-auto: update
+    show-sql: true
+    properties:
+      hibernate:
+        format_sql: true
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+
+jwt:
+  secret: aHVlLWhlcml0YWdlLXdhcmRyb2JlLW1hbmFnZW1lbnQtc3VwZXItc2VjcmV0LWtleS12ZXJ5LWxvbmc= # Example base64 key
+  expiration: 86400000 # 24 hours
