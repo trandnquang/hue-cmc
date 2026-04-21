@@ -1,4 +1,5 @@
-### 1. Đặc tả UC-01: Đăng nhập & Phân quyền (Auth & RBAC)
+# Use Case Diagram & Use Case Specification
+## 1. Đặc tả UC-01: Đăng nhập & Phân quyền (Auth & RBAC)
 
 - **Actor:** Lễ tân, Thủ kho, Quản lý.
 - **Purpose (Mục đích):** Xác thực danh tính người dùng và cấp quyền truy cập (Authorization) vào các phân hệ tương ứng.
@@ -22,7 +23,7 @@
 
 ---
 
-### 2. Đặc tả UC-10: Lập phiếu thuê (POS Checkout)
+## 2. Đặc tả UC-10: Lập phiếu thuê (POS Checkout)
 
 - **Actor:** Lễ tân.
 - **Purpose:** Khởi tạo giao dịch thuê cổ phục, thu tiền cọc và khóa trạng thái vật lý của sản phẩm.
@@ -49,7 +50,7 @@
 
 ---
 
-### 3. Đặc tả UC-12: Nhận trả đồ & Thanh toán (Check-in)
+## 3. Đặc tả UC-12: Nhận trả đồ & Thanh toán (Check-in)
 
 - **Actor:** Lễ tân.
 - **Purpose:** Thu hồi cổ phục, đối soát tình trạng, xử lý công nợ (hoàn/thu thêm) và kết thúc giao dịch.
@@ -77,7 +78,7 @@
 
 ---
 
-### 4. Đặc tả UC-15: Kiểm định đồ sau trả (Inventory FSM)
+## 4. Đặc tả UC-15: Kiểm định đồ sau trả (Inventory FSM)
 
 - **Actor:** Thủ kho.
 - **Purpose:** Kiểm định chất lượng vật lý, giặt ủi và đưa đồ trở lại luồng kinh doanh (Available).
@@ -98,7 +99,7 @@
 
 ---
 
-### 5. Đặc tả UC-17: Quản lý Danh mục (CRUD Management)
+## 5. Đặc tả UC-17: Quản lý Danh mục (CRUD Management)
 
 - **Actor:** Quản lý.
 - **Purpose:** Thiết lập danh mục gốc cho sản phẩm, bao gồm định nghĩa mẫu trang phục và tạo mã vật lý.

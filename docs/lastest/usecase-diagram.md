@@ -1,26 +1,8 @@
-# 📐 BƯỚC 2 — USE CASE ARCHITECTURE
+# USE CASE
 
-## Hệ thống Quản lý Cửa hàng Cho thuê Cổ phục Huế
+## USE CASE DIAGRAM TỔNG QUAN (Overview)
 
-## PHẦN 2.0 — BẢN ĐỒ SỬA LỖI UCD TRƯỚC KHI VẼ LẠI
-
-> So sánh trực tiếp: Sai lầm trong bản gốc → Chuẩn UML trong bản này
-
-| Vị trí lỗi (ảnh gốc) | Lỗi cụ thể                                                                          | Chuẩn UML đúng                                                        |
-| -------------------- | ----------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| **Tất cả 4 UCD**     | `Đăng nhập` làm trung tâm, mọi UC `<<include>>` vào đó                              | `Đăng nhập` là UC độc lập — Actor nối thẳng bằng **association line** |
-| **UCD Lễ tân**       | `Thêm mới phiếu thuê`, `Tra cứu hóa đơn` không có actor nào kết nối — **UC cô đơn** | Actor Lễ tân kết nối trực tiếp                                        |
-| **UCD Thủ kho**      | `Cập nhật tình trạng SP` `<<extend>>` ngược chiều vào `Tra cứu sản phẩm`            | `ExtendingUC ..> BaseUC : <<extend>>` — mũi tên chỉ về UC cơ sở       |
-| **UCD Overview**     | 3 actor cùng trỏ vào 1 UC Đăng nhập dạng hub                                        | Mỗi actor có **association line** riêng đến UC Đăng nhập              |
-| **UCD Quản lý**      | `Xóa phiếu thuê` là UC độc lập — vi phạm Data Integrity                             | Bị loại bỏ; thay bằng Soft-cancel có điều kiện                        |
-| **Tất cả UCD**       | Thiếu System Boundary (`rectangle`)                                                 | Bắt buộc có `rectangle` bao ngoài tất cả UC                           |
-
----
-
-## PHẦN 2.1 — USE CASE DIAGRAM TỔNG QUAN (Overview)
-
-> 📌 **Hướng dẫn render:** Copy code dưới vào https://www.plantuml.com/plantuml/uml/ hoặc StarUML → PlantUML Plugin
-
+### Bản Plantuml
 ```plantuml
 @startuml UC_Overview
 left to right direction
@@ -111,6 +93,7 @@ QL --> UC16
 QL --> UC18
 QL --> UC19
 QL --> UC20
+QL --> UC21
 
 ' =====================
 ' <<include>> — MŨI TÊN TỪ UC GỐC → UC ĐƯỢC GỌI BẮT BUỘC
@@ -131,6 +114,63 @@ UC15 <.. UC17 : <<extend>>\n[SP hư hỏng khi kiểm định]
 
 @enduml
 ```
+### Bản Mermaid
+```mermaid
+graph LR
+    A1["👤 Lễ Tân (A1)"]
+    A2["👤 Thủ Kho (A2)"]
+    A3["👤 Quản Lý (A3)"]
+
+    subgraph SYS["Phần mềm Quản lý Cổ phục Huế"]
+        subgraph AUTH["Xác Thực"]
+            UC01(["UC-01 Đăng nhập"])
+            UC02(["UC-02 Đăng xuất"])
+            UC03(["UC-03 Đổi mật khẩu"])
+        end
+        subgraph LT_PKG["Nghiệp Vụ Lễ Tân"]
+            UC09(["UC-09 Quản lý Hồ sơ KH"])
+            UC10(["UC-10 Lập Phiếu Thuê"])
+            UC11(["UC-11 Tính Tiền Cọc"])
+            UC12(["UC-12 Nhận Trả Đồ"])
+            UC13(["UC-13 Tính Phí Phạt"])
+            UC14(["UC-14 Tất Toán"])
+            UC20(["UC-20 Cảnh Báo Quá Hạn"])
+        end
+        subgraph TK_PKG["Nghiệp Vụ Thủ Kho"]
+            UC15(["UC-15 Kiểm Định SP"])
+            UC16(["UC-16 Cập Nhật FSM"])
+            UC17(["UC-17 Ghi Nhận Bảo Trì"])
+        end
+        subgraph DM_PKG["Danh Mục & Kho"]
+            UC05(["UC-05 Quản Lý Danh Mục"])
+            UC06(["UC-06 Quản Lý SP Vật Lý"])
+            UC07(["UC-07 Tra Cứu SP"])
+            UC08(["UC-08 Quản Lý Phụ Kiện"])
+        end
+        subgraph QT_PKG["Quản Trị"]
+            UC04(["UC-04 Quản Lý NV"])
+            UC18(["UC-18 Báo Cáo Dashboard"])
+            UC19(["UC-19 Cấu Hình Tài Chính"])
+            UC21(["UC-21 Chốt Ca / Đối Soát"])
+        end
+    end
+
+    A1 --> UC01 & UC02 & UC03 & UC07 & UC09 & UC10 & UC12 & UC20
+    A2 --> UC01 & UC02 & UC03 & UC07 & UC15
+    A3 --> UC01 & UC02 & UC03 & UC04 & UC05 & UC06 & UC07 & UC08
+    A3 --> UC09 & UC16 & UC18 & UC19 & UC20 & UC21
+
+    UC10 -.->|include| UC09
+    UC10 -.->|include| UC07
+    UC10 -.->|include| UC11
+    UC12 -.->|include| UC14
+    UC15 -.->|include| UC07
+    UC15 -.->|include| UC16
+    UC06 -.->|include| UC05
+    UC13 -..->|extend trả trễ| UC12
+    UC17 -..->|extend SP hư| UC15
+```
+
 
 ---
 

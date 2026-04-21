@@ -43,83 +43,103 @@ sequenceDiagram
     C->>S: createRentalOrder(checkoutRequestDto)
     activate S
 
+    %% [FIX 1 - CRITICAL] Bắt đầu Transaction TRƯỚC KHI thực hiện khóa (Locking)
+    S->>DB: BEGIN TRANSACTION
+    activate DB
+
     %% [SA-03] Khóa Bi quan — Cổ phục Barcode
     S->>IR: lockAndCheckAvailability(barcodeItems)
     activate IR
     IR->>DB: SELECT trang_thai FROM TRANG_PHUC_VAT_LY WHERE barcode_id IN (...) FOR UPDATE
-    note right of DB: Pessimistic Lock:<br/>Khóa dòng barcode cho đến<br/>khi Transaction kết thúc.
+    note right of DB: Pessimistic Lock:<br/>Bây giờ Lock đã an toàn vì<br/>nằm TRONG Transaction.
     DB-->>IR: Trả về trạng thái hiện tại
     IR-->>S: Map<String, ItemState>
     deactivate IR
 
-    %% [SA-05] Khóa Bi quan — Phụ kiện Số lượng (BS-1 Fix)
+    %% [SA-05] Khóa Bi quan — Phụ kiện Số lượng
     S->>IR: lockAndCheckAccessoryStock(accessoryItems)
     activate IR
     IR->>DB: SELECT id, so_luong_ton FROM PHU_KIEN WHERE id IN (...) FOR UPDATE
-    note right of DB: Pessimistic Lock:<br/>Khóa dòng PHU_KIEN.<br/>Tránh 2 Lễ tân cùng trừ kho<br/>xuống dưới 0.
     DB-->>IR: Map<UUID, Integer> (tồn kho thực tế)
     IR-->>S: AccessoryStockMap
     deactivate IR
 
+    %% KHỐI ALT 1: KIỂM TRA LOGIC NGHIỆP VỤ (INVENTORY)
     alt Có barcode != IN_STORE HOẶC so_luong_ton < so_luong_yeu_cau
-        S-->>C: throw InventoryConflictException("Vật phẩm/Phụ kiện không đủ số lượng")
-        C-->>UI: 409 Conflict (Cảnh báo UI chi tiết theo loại lỗi)
+        S->>DB: ROLLBACK TRANSACTION
+        note right of DB: Phải Rollback để nhả Lock<br/>nếu tồn kho không đủ
+        S-->>C: throw InventoryConflictException("Không đủ số lượng")
+        C-->>UI: 409 Conflict (Cảnh báo UI chi tiết)
+        
     else Tất cả hợp lệ (IN_STORE & đủ tồn kho)
-        %% Bắt đầu Transaction
         S->>S: Calculate Total (Thuê, Cọc) & Snapshot Data
-        S->>DB: BEGIN TRANSACTION
-        activate DB
 
-        %% Lưu thông tin cha
-        S->>OR: insertOrder(OrderEntity)
-        activate OR
-        OR->>DB: INSERT INTO PHIEU_THUE (id, khach_hang, tong_tien_coc...)
-        DB-->>OR: success
-        OR-->>S: orderId
-        deactivate OR
+        %% KHỐI ALT 2: XỬ LÝ GHI DATABASE & BẮT LỖI (TRY-CATCH)
+        alt Gặp lỗi Exception khi ghi DB (Duplicate, Timeout, Constraint)
+            %% Mô phỏng nhánh lỗi (Catch block)
+            S->>DB: ROLLBACK TRANSACTION
+            S-->>C: throw DatabaseTransactionException
+            C-->>UI: 500 Internal Server Error (Đơn hàng không được tạo - thử lại)
+            
+        else Mọi bước INSERT/UPDATE đều chạy thành công (Happy Path)
+            
+            %% Lưu thông tin cha
+            S->>OR: insertOrder(OrderEntity)
+            activate OR
+            OR->>DB: INSERT INTO PHIEU_THUE (id, khach_hang, tong_tien_coc...)
+            DB-->>OR: success
+            OR-->>S: orderId
+            deactivate OR
 
-        %% Lưu thông tin con (Snapshot giá)
-        S->>OR: insertOrderDetails(List<OrderDetailEntity>)
-        activate OR
-        OR->>DB: INSERT INTO CHI_TIET_PHIEU_THUE (phieu_id, barcode, gia_snapshot...)
-        DB-->>OR: success
-        OR-->>S: success
-        deactivate OR
+            %% Lưu thông tin con (Snapshot giá)
+            S->>OR: insertOrderDetails(List<OrderDetailEntity>)
+            activate OR
+            OR->>DB: INSERT INTO CHI_TIET_PHIEU_THUE (phieu_id, barcode, gia_snapshot...)
+            DB-->>OR: success
+            OR-->>S: success
+            deactivate OR
 
-        %% Cập nhật trạng thái máy trạng thái (State Machine)
-        S->>IR: updateItemStatuses(barcodeItems, 'RENTED')
-        activate IR
-        IR->>DB: UPDATE TRANG_PHUC_VAT_LY SET trang_thai = 'RENTED'
-        DB-->>IR: success
-        IR-->>S: success
-        deactivate IR
+            %% Cập nhật trạng thái máy trạng thái (State Machine)
+            S->>IR: updateItemStatuses(barcodeItems, 'RENTED')
+            activate IR
+            IR->>DB: UPDATE TRANG_PHUC_VAT_LY SET trang_thai = 'RENTED'
+            DB-->>IR: success
+            IR-->>S: success
+            deactivate IR
 
-        %% [BS-1] Trừ tồn kho Phụ kiện (Atomic trong cùng Transaction)
-        S->>IR: decrementAccessoryStock(accessoryItems)
-        activate IR
-        IR->>DB: UPDATE PHU_KIEN SET so_luong_ton = so_luong_ton - ? WHERE id = ?
-        note right of DB: DB CHECK CONSTRAINT:<br/>so_luong_ton >= 0<br/>là safety net thứ 2.
-        DB-->>IR: success
-        IR-->>S: success
-        deactivate IR
+            %% Trừ tồn kho Phụ kiện
+            S->>IR: decrementAccessoryStock(accessoryItems)
+            activate IR
+            IR->>DB: UPDATE PHU_KIEN SET so_luong_ton = so_luong_ton - ? WHERE id = ?
+            DB-->>IR: success
+            IR-->>S: success
+            deactivate IR
 
-        %% Lưu Chi tiết Phụ kiện (Snapshot + số lượng)
-        S->>OR: insertAccessoryOrderDetails(List<AccessoryDetailEntity>)
-        activate OR
-        OR->>DB: INSERT INTO CHI_TIET_PHU_KIEN_PHIEU_THUE (phieu_id, phu_kien_id, so_luong, gia_snapshot...)
-        DB-->>OR: success
-        OR-->>S: success
-        deactivate OR
+            %% Lưu Chi tiết Phụ kiện
+            S->>OR: insertAccessoryOrderDetails(List<AccessoryDetailEntity>)
+            activate OR
+            OR->>DB: INSERT INTO CHI_TIET_PHU_KIEN_PHIEU_THUE (phieu_id, phu_kien_id, so_luong...)
+            DB-->>OR: success
+            OR-->>S: success
+            deactivate OR
 
-        %% Kết thúc Transaction
-        S->>DB: COMMIT TRANSACTION
-        deactivate DB
+            %% Ghi nhận giao dịch Thu cọc vào sổ cái bất biến
+            S->>OR: insertPaymentRecord(PaymentEntity)
+            activate OR
+            OR->>DB: INSERT INTO LICH_SU_THANH_TOAN (...)
+            DB-->>OR: success
+            OR-->>S: paymentId
+            deactivate OR
 
-        S-->>C: OrderResponseDTO (thành công)
+            %% [FIX 2 - Luồng Thành Công Mới Đi Đến Đây]
+            S->>DB: COMMIT TRANSACTION
+            deactivate DB
+            
+            S-->>C: OrderResponseDTO (thành công)
+            C-->>UI: 200 OK (Kích hoạt máy in biên lai nhiệt)
+        end
     end
     deactivate S
-
-    C-->>UI: 200 OK (Kích hoạt máy in biên lai nhiệt)
     deactivate C
 ```
 
@@ -175,10 +195,35 @@ sequenceDiagram
     OR-->>S: success
     deactivate OR
 
+    %% [FIX CRITICAL] Cập nhật trả phụ kiện về kho
+    S->>OR: updateAccessoryReturnDetails(orderId, phuKienChecklist)
+    activate OR
+    OR->>DB: UPDATE CHI_TIET_PHU_KIEN_PHIEU_THUE\nSET sl_tra_bt=?, sl_tra_hu_hong=?, sl_mat=?,\nphi_den_bu_hu_hong=?, phi_den_bu_mat=?\nWHERE phieu_thue_id=? AND phu_kien_id=?
+    DB-->>OR: success
+    OR-->>S: success
+    deactivate OR
+
+    %% [FIX CRITICAL] Hoàn trả tồn kho phụ kiện (chỉ phần trả được)
+    S->>IR: restockAccessories(orderId, phuKienChecklist)
+    activate IR
+    IR->>DB: UPDATE PHU_KIEN\nSET so_luong_ton = so_luong_ton + (sl_tra_bt + sl_tra_hu_hong)\nWHERE id = ?
+    note right of DB: sl_mat KHÔNG được cộng lại.\nPhuKien mất = tổn thất vĩnh viễn.\nVersion++ cho Optimistic Lock.
+    DB-->>IR: success
+    IR-->>S: success
+    deactivate IR
+
     %% Cập nhật trạng thái bảng Cha (Đóng đơn)
     S->>OR: markOrderCompleted(orderId, SettlementResult.totals)
     activate OR
     OR->>DB: UPDATE PHIEU_THUE SET trang_thai='COMPLETED', tong_phi_phat=...
+    DB-->>OR: success
+    OR-->>S: success
+    deactivate OR
+
+    %% [FIX] Ghi nhận giao dịch hoàn/thu thêm tiền
+    S->>OR: insertSettlementPaymentRecord(SettlementResult)
+    activate OR
+    OR->>DB: INSERT INTO LICH_SU_THANH_TOAN\n(id, phieu_thue_id, nhan_vien_id,\nloai_giao_dich = CASE WHEN soTienConLai > 0 THEN 'CHI' ELSE 'THU' END,\nphuong_thuc=?, so_tien=ABS(soTienConLai), thoi_gian=NOW())
     DB-->>OR: success
     OR-->>S: success
     deactivate OR

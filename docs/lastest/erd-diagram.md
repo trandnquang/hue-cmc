@@ -1,10 +1,4 @@
-Dưới góc độ **Senior Tech Lead** và **Giáo sư Kỹ thuật Phần mềm**, tôi sẽ thực thi **[Bước 4] - Entity Relationship Diagram (ERD)**.
-
-Thiết kế cơ sở dữ liệu (Database Schema) dưới đây được tối ưu hóa cho **PostgreSQL 14+**. Khác với các thiết kế sinh viên thông thường, mô hình này áp dụng **Surrogate Key (Khóa nhân tạo - UUID)** để bảo mật chống ID-guessing, cơ chế **Snapshot Data** để đảm bảo tính toàn vẹn tài chính, và loại bỏ hoàn toàn các cột lưu trữ đa trị (multivalued attributes) để đạt chuẩn 3NF.
-
----
-
-# [BƯỚC 4] — ENTITY RELATIONSHIP DIAGRAM (ERD) & DATABASE SCHEMA
+# ENTITY RELATIONSHIP DIAGRAM (ERD) & DATABASE SCHEMA
 
 ## 1. Sơ đồ Thực thể Liên kết (ERD)
 
@@ -14,6 +8,8 @@ Sơ đồ sử dụng cú pháp Crow's Foot. Chú ý các bảng `CHI_TIET_PHIEU
 erDiagram
     %% Relationships
     NHAN_VIEN ||--o{ PHIEU_THUE : "lap_phieu"
+    NHAN_VIEN ||--|{ LICH_SU_MAT_KHAU : "co_lich_su"
+    NHAN_VIEN ||--o{ KHACH_HANG : "blacklist_by"
     KHACH_HANG ||--o{ PHIEU_THUE : "thuc_hien"
     MAU_TRANG_PHUC ||--|{ TRANG_PHUC_VAT_LY : "dinh_nghia"
     PHIEU_THUE ||--|{ CHI_TIET_PHIEU_THUE : "bao_gom"
@@ -24,6 +20,8 @@ erDiagram
     PHIEU_THUE ||--o{ CHI_TIET_PHU_KIEN_PHIEU_THUE : "bao_gom_phu_kien"
     %% [TH-1] Payment tracking — required for End-of-Day Reconciliation
     PHIEU_THUE ||--o{ LICH_SU_THANH_TOAN : "co_giao_dich"
+    NHAN_VIEN ||--o{ CAU_HINH_HE_THONG : "cap_nhat_cau_hinh"
+    NHAN_VIEN ||--o{ LICH_SU_THANH_TOAN : "thuc_hien_giao_dich"
 
     %% Tables
     NHAN_VIEN {
@@ -32,7 +30,17 @@ erDiagram
         varchar password_hash
         varchar ho_ten
         varchar role "LETAN, THUKHO, QUANLY"
-        boolean is_active
+        boolean is_active "Trạng thái hoạt động nghiệp vụ (chưa nghỉ việc)"
+        boolean is_deleted "Soft-delete flag. Default: false"
+        integer failed_attempts "Default: 0 — Đếm số lần nhập sai mật khẩu liên tiếp"
+        timestamp lock_until "Nullable — Null = không bị khóa. Khóa đến thời điểm này nếu failedAttempts >= 5"
+    }
+
+    LICH_SU_MAT_KHAU {
+        uuid id PK
+        uuid nhan_vien_id FK
+        varchar password_hash "BCrypt hash của mật khẩu cũ"
+        timestamp doi_luc "Thời điểm thay đổi"
     }
 
     KHACH_HANG {
@@ -41,8 +49,11 @@ erDiagram
         varchar ho_ten
         varchar cccd_text "Mã hóa AES-256"
         integer diem_uy_tin "Default: 100"
-        boolean is_blacklisted
-    }
+        boolean is_blacklisted "Default: false"
+        text blacklist_reason "Nullable — Lý do blacklist, bắt buộc khi is_blacklisted = true"
+        timestamp blacklisted_at "Nullable — Thời điểm blacklist"
+        uuid blacklisted_by FK "Nullable — NHAN_VIEN.id của QUANLY thực hiện"
+}
 
     MAU_TRANG_PHUC {
         uuid id PK
@@ -79,9 +90,10 @@ erDiagram
     CHI_TIET_PHIEU_THUE {
         uuid phieu_thue_id PK, FK
         varchar barcode_id PK, FK
-        decimal gia_thue_snapshot "Lưu giá tại thời điểm thuê"
-        decimal gia_coc_snapshot "Lưu giá tại thời điểm thuê"
-        varchar tinh_trang_tra "NORMAL, LATE, DAMAGED, LOST"
+        decimal gia_thue_snapshot
+        decimal gia_coc_snapshot
+        text tinh_trang_truoc_thue "Nullable — Ghi chú tình trạng vật lý TẠI THỜI ĐIỂM GIAO. Null = bình thường"
+        varchar tinh_trang_tra "NORMAL | DAMAGED | LOST — Nullable cho đến khi check-in"
         decimal phi_den_bu "Nullable"
     }
 
@@ -114,6 +126,7 @@ erDiagram
         integer so_luong "Tổng SL xuất cho khách. IMMUTABLE sau khi tạo."
         decimal gia_thue_snapshot "Snapshot giá thuê/đơn vị tại thời điểm tạo phiếu"
         decimal gia_coc_snapshot "Snapshot giá cọc/đơn vị tại thời điểm tạo phiếu"
+        decimal gia_tri_tai_san_snapshot "Snapshot gia_tri_tai_san tại thời điểm thuê [M-09]"
         %% --- Partial Return Breakdown (BS-2 Fix) ---
         %% DB CHECK: sl_tra_bt + sl_tra_hu_hong + sl_mat = so_luong (khi phiếu COMPLETED)
         integer sl_tra_bt "Nullable — SL trả bình thường, hoàn cọc 100%%"
@@ -151,7 +164,7 @@ erDiagram
 
 - **`LICH_SU_THANH_TOAN` [TH-1 Fix]:** Mỗi hành động thu/chi tiền thực tế đều tạo một bản ghi. Một phiếu thuê có thể có nhiều giao dịch: thu cọc (THU/TIEN_MAT), thu thêm khi thiếu tiền (THU/CHUYEN_KHOAN), trả thừa (CHI/TIEN_MAT). **Bảng này là nền tảng để chốt ca (End-of-Day Reconciliation):** `SELECT SUM(so_tien) WHERE loai = 'THU' AND phuong_thuc = 'TIEN_MAT'` → số tiền mặt trong két. Bản ghi là **Immutable** sau khi INSERT.
 - **`PHIEU_THUE.trang_thai` mở rộng [TH-3 Fix]:** Thêm `FORCE_CLOSED` (Quản lý đóng ép khi khách bỏ đi, ghi nợ vào `du_no`) và `UNSETTLED_DEBT` (khách đã ký xác nhận nợ, đồ đã trả về kho). Cả hai trạng thái này đều trigger chuyển `ItemState` về `AWAITING_INSPECTION` và Block `KHACH_HANG.is_blacklisted = true` ngay lập tức.
-- **`PHU_KIEN.version` [TH-4 Fix]:** Cột Optimistic Locking. Mỗi UPDATE `so_luong_ton` phải kèm `WHERE id = ? AND version = ?`. Nếu `rowsAffected = 0` → `ObjectOptimisticLockingFailureException` → retry. Không dùng `SELECT ... FOR UPDATE` để tránh lock cả bảng.
+- **`PHU_KIEN.version`:** Cột change-detection để invalidate client-side cache. Trong checkout flow, concurrency control được xử lý bởi Pessimistic Lock `SELECT ... FOR UPDATE` trong Transaction (SA-05). KHÔNG dùng Optimistic Lock pattern (WHERE version = ?) cho nghiệp vụ checkout vì risk of excessive retry under load.
 - **`CHI_TIET_PHU_KIEN_PHIEU_THUE` (Composite PK — Partial Return Schema):** Khóa chính là `(phieu_thue_id, phu_kien_id)`. **[BS-2]** Schema cũ dùng 1 enum `tinh_trang_tra` không thể mô tả tình huống "thuê 5 mấn, trả 3 bình thường, 1 rách, 1 mất". Schema mới phân rã theo số lượng từng điều kiện (`sl_tra_bt`, `sl_tra_hu_hong`, `sl_mat`) + tách riêng khoản đền bù. **DB-level constraint bắt buộc:** `sl_tra_bt + sl_tra_hu_hong + sl_mat = so_luong` (áp dụng khi phiếu chuyển sang `COMPLETED`). `SettlementCalculationEngine` tổng hợp `phi_den_bu_hu_hong + phi_den_bu_mat` để ra tổng bồi thường phụ kiện.
 - **`CAU_HINH_HE_THONG`:** Bảng cấu hình tài chính bất biến (append-only). Mỗi lần Quản lý điều chỉnh hệ số phạt, một bản ghi mới được tạo. `SettlementCalculationEngine` luôn lấy bản ghi mới nhất (đựa theo `cap_nhat_luc DESC LIMIT 1`).
 - **`LICH_SU_BAO_TRI.chi_phi_uoc_tinh`:** Cho phép Thủ kho theo dõi chi phí sửa chữa, hỗ trợ ló báo cáo ROI vật phẩm.

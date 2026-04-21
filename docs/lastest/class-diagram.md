@@ -1,10 +1,4 @@
-Dưới góc độ **Senior Tech Lead** và **Giáo sư Kỹ thuật Phần mềm**, tôi sẽ thực thi **[Bước 3] - Class Diagram & Domain Model**.
-
-Bản thiết kế hướng đối tượng (OOAD) dưới đây không chỉ thể hiện các thực thể (Entities) mà còn áp dụng các Pattern thực dụng để giải quyết triệt để vấn đề biến động giá trị theo thời gian (**Snapshot Pattern**) và quản lý trạng thái vòng đời (**State Machine**).
-
----
-
-# [BƯỚC 3] — CLASS DIAGRAM & DOMAIN MODEL
+# CLASS DIAGRAM & DOMAIN MODEL
 
 ## 1. Sơ đồ Lớp (Class Diagram)
 
@@ -43,9 +37,9 @@ classDiagram
     class ReturnState {
         <<enumeration>>
         NORMAL
-        LATE
         DAMAGED
         LOST
+        %% LATE đã bị xóa — trễ hạn là thuộc tính PHIEU_THUE, tính bởi SettlementEngine
     }
 
     %% CLASSES
@@ -56,9 +50,15 @@ classDiagram
         -String passwordHash
         -Role role
         -boolean isActive
+        -boolean isDeleted
+        -int failedAttempts
+        -LocalDateTime lockUntil
         +login(String user, String pass) boolean
         +doiMatKhau(String newPass) void
         +phongToaTaiKhoan() void
+        +tangFailedAttempts() void
+        +resetFailedAttempts() void
+        +isBiKhoa() boolean
     }
 
     class KhachHang {
@@ -68,9 +68,13 @@ classDiagram
         -String cccdText
         -int diemUyTin
         -boolean isBlacklisted
+        -String blacklistReason
+        -LocalDateTime blacklistedAt
+        -String blacklistedBy
         +kiemTraHopLe() boolean
         +capNhatUyTin(int diem) void
-        +duaVaoBlacklist() void
+        +duaVaoBlacklist(String lyDo, String managerId) void
+        +goBlacklist(String lyDo, String managerId) void
     }
 
     class MauTrangPhuc {
@@ -159,6 +163,7 @@ classDiagram
     class ChiTietPhieuThue {
         -BigDecimal giaThueSnapshot
         -BigDecimal giaCocSnapshot
+        -String tinhTrangTruocThue       %% [FR-04-03] Nullable. Ghi chú trạng thái trước khi giao khách
         -ReturnState tinhTrangTra
         -BigDecimal phiDenBu
         +ghiNhanKiemDinhTra(ReturnState state, BigDecimal phi) void
@@ -186,6 +191,7 @@ classDiagram
     PhieuThue "1" *-- "0..*" LichSuThanhToan : co giao dich >
     NhanVien "1" -- "*" LichSuThanhToan : thuc hien >
     PhieuThue ..> SettlementCalculationEngine : su dung >
+    SettlementCalculationEngine ..> CauHinhHeThong : doc tham so tai chinh >
 
     %% DEPENDENCIES TO ENUMS
     NhanVien ..> Role
