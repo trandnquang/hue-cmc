@@ -1,24 +1,41 @@
 version: '3.8'
-
 services:
-  postgres:
-    image: postgres:14-alpine
-    container_name: hue-heritage-db
+  db:
+    image: postgres:15-alpine
+    container_name: hue_db
     environment:
-      POSTGRES_USER: root
-      POSTGRES_PASSWORD: rootpassword
-      POSTGRES_DB: hue_heritage
-      TZ: Asia/Ho_Chi_Minh
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: hue_wardrobe
     ports:
       - "5432:5432"
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql/data
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U root -d hue_heritage"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
+
+  # backend:
+  #   build:
+  #     context: ./backend
+  #   container_name: hue_backend
+  #   ports:
+  #     - "8080:8080"
+  #   depends_on:
+  #     - db
+  #   environment:
+  #     SPRING_DATASOURCE_URL: jdbc:postgresql://db:5432/hue_wardrobe
+  #     SPRING_DATASOURCE_USERNAME: postgres
+  #     SPRING_DATASOURCE_PASSWORD: password
+  #   restart: unless-stopped
+
+  # frontend:
+  #   build:
+  #     context: ./frontend
+  #   container_name: hue_frontend
+  #   ports:
+  #     - "80:80"
+  #   depends_on:
+  #     - backend
+  #   restart: unless-stopped
 
 volumes:
-  pgdata:
+  postgres_data:

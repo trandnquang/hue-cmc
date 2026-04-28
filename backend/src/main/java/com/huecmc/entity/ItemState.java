@@ -1,0 +1,5 @@
+package com.huecmc.entity;
+
+public enum ItemState {
+    IN_STORE, RENTED, AWAITING_INSPECTION, PENDING_RETRIEVAL, WASHING, UNDER_REPAIR, DAMAGED, LOST
+}

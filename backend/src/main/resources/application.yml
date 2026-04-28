@@ -1,15 +1,10 @@
-server:
-  port: 8080
-  servlet:
-    context-path: /api/v1
-
 spring:
   application:
-    name: hue-heritage
+    name: hue-wardrobe
   datasource:
-    url: jdbc:postgresql://localhost:5432/hue_heritage
-    username: root
-    password: rootpassword
+    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/hue_wardrobe}
+    username: ${SPRING_DATASOURCE_USERNAME:postgres}
+    password: ${SPRING_DATASOURCE_PASSWORD:password}
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:
@@ -20,6 +15,8 @@ spring:
         format_sql: true
         dialect: org.hibernate.dialect.PostgreSQLDialect
 
-jwt:
-  secret: aHVlLWhlcml0YWdlLXdhcmRyb2JlLW1hbmFnZW1lbnQtc3VwZXItc2VjcmV0LWtleS12ZXJ5LWxvbmc= # Example base64 key
-  expiration: 86400000 # 24 hours
+application:
+  security:
+    jwt:
+      secret-key: 404E635266556A586E3272357538782F413F4428472B4B6250645367566B5970
+      expiration: 86400000 # 1 day in milliseconds
